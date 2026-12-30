@@ -30,6 +30,13 @@ import {
   renderSettings,
 } from './views.js';
 
+const TODAY_LABEL = new Date().toLocaleDateString('en-US', {
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric',
+});
+
 const NAV_GROUPS = [
   {
     label: 'Workspace',
@@ -56,7 +63,7 @@ const NAV_GROUPS = [
 ];
 
 const VIEW_TITLES = {
-  overview: ['Overview', 'Tuesday, December 29, 2026'],
+  overview: ['Overview', TODAY_LABEL],
   people: ['People Directory', 'Employees, roles & reporting lines'],
   attendance: ['Attendance & Time', 'Live shift tracking & daily register'],
   leave: ['Leave Management', 'Balances, requests & team calendar'],
@@ -71,6 +78,7 @@ let state = loadState();
 let theme = getTheme();
 setTheme(theme);
 
+const now = new Date();
 const ui = {
   view: 'overview',
   sidebarCollapsed: false,
@@ -81,8 +89,8 @@ const ui = {
   peopleView: 'table',
   attFilter: 'All',
   leaveTab: 'Pending',
-  calYear: 2026,
-  calMonth: 11,
+  calYear: now.getFullYear(),
+  calMonth: now.getMonth(),
   jobFilter: 'All',
   paletteOpen: false,
   paletteQuery: '',
@@ -171,13 +179,20 @@ function renderSidebar() {
     }).join('')}
   `).join('');
 
-  const user = state.employees.find((e) => e.id === state.currentUserId) || state.employees[0];
+  const user = state.currentUserId
+    ? state.employees.find((e) => e.id === state.currentUserId)
+    : state.employees[0];
+  const av = document.getElementById('user-avatar');
   if (user) {
-    const av = document.getElementById('user-avatar');
     av.textContent = initials(user.name);
     av.className = `avatar avatar-sm ${avatarTone(user.id)}`;
     document.getElementById('user-name').textContent = user.name;
     document.getElementById('user-role').textContent = user.role;
+  } else {
+    av.textContent = initials(state.company.name || 'NI');
+    av.className = 'avatar avatar-sm avatar-t1';
+    document.getElementById('user-name').textContent = 'Admin';
+    document.getElementById('user-role').textContent = 'HR Administrator';
   }
 }
 
@@ -187,17 +202,17 @@ function renderNotifications() {
   notifPopover.innerHTML = `
     <div class="card-header" style="padding:12px 16px">
       <strong class="ink" style="font-size:13px">Notifications ${unreadCount ? `(${unreadCount})` : ''}</strong>
-      <button class="btn btn-ghost btn-xs" data-action="mark-all-read">Mark all read</button>
+      ${state.notifications.length ? `<button class="btn btn-ghost btn-xs" data-action="mark-all-read">Mark all read</button>` : ''}
     </div>
     <div style="max-height:300px;overflow-y:auto">
-      ${state.notifications.map((n) => `
+      ${state.notifications.length ? state.notifications.map((n) => `
         <button class="list-item" style="width:100%;text-align:left;padding:11px 16px;background:${n.unread ? 'var(--accent-soft)' : 'transparent'}" data-action="open-notif" data-id="${esc(n.id)}" data-view="${esc(n.view)}">
           <div>
             <div style="font-size:12.5px;color:var(--ink)">${esc(n.text)}</div>
             <div class="faint" style="font-size:11px;margin-top:2px">${esc(n.time)}</div>
           </div>
         </button>
-      `).join('')}
+      `).join('') : `<div class="empty-state" style="padding:28px 16px">No notifications yet.</div>`}
     </div>
   `;
 }
@@ -306,6 +321,13 @@ function openModal(title, bodyHtml, footerHtml = '', wide = false) {
   modalRoot.setAttribute('aria-hidden', 'false');
 }
 
+function requireEmployeeFirst(reasonText) {
+  if (state.employees.length > 0) return true;
+  showToast(`Add an employee first to ${reasonText}`, 'warn');
+  openAddEmployeeModal();
+  return false;
+}
+
 function openEmployeeDrawer(empId) {
   const emp = state.employees.find((e) => e.id === empId);
   if (!emp) return;
@@ -331,7 +353,7 @@ function openEmployeeDrawer(empId) {
         <div class="grid-2" style="gap:12px;background:var(--bg-subtle);padding:14px;border-radius:var(--radius-md);border:1px solid var(--border)">
           <div><div class="meta-label">Email</div><div class="meta-val truncate" style="font-size:12.5px">${esc(emp.email)}</div></div>
           <div><div class="meta-label">Phone</div><div class="meta-val mono" style="font-size:12.5px">${esc(emp.phone || '—')}</div></div>
-          <div><div class="meta-label">Location</div><div class="meta-val">${esc(emp.location)}</div></div>
+          <div><div class="meta-label">Location</div><div class="meta-val">${esc(emp.location || '—')}</div></div>
           <div><div class="meta-label">Reports To</div><div class="meta-val">${esc(emp.manager || '—')}</div></div>
           <div><div class="meta-label">Start Date</div><div class="meta-val mono">${formatDate(emp.startDate)}</div></div>
           <div><div class="meta-label">Monthly Salary</div><div class="meta-val mono">${formatMoney(emp.salary, cur)}</div></div>
@@ -340,20 +362,20 @@ function openEmployeeDrawer(empId) {
         <div>
           <div class="meta-label" style="margin-bottom:8px">Leave Balances</div>
           <div class="grid-3" style="gap:8px">
-            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.annual ?? 18}</div><div class="faint" style="font-size:11px">Annual</div></div>
-            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.sick ?? 10}</div><div class="faint" style="font-size:11px">Sick</div></div>
-            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.casual ?? 6}</div><div class="faint" style="font-size:11px">Casual</div></div>
+            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.annual ?? state.company.leavePolicy.annual}</div><div class="faint" style="font-size:11px">Annual</div></div>
+            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.sick ?? state.company.leavePolicy.sick}</div><div class="faint" style="font-size:11px">Sick</div></div>
+            <div class="card card-padded" style="padding:11px;text-align:center"><div class="mono ink" style="font-size:18px;font-weight:600">${emp.leaveBalance?.casual ?? state.company.leavePolicy.casual}</div><div class="faint" style="font-size:11px">Casual</div></div>
           </div>
         </div>
 
         <div>
           <div class="meta-label" style="margin-bottom:6px">Assigned Assets</div>
-          <div class="row-wrap">${(emp.assets || ['Standard Laptop Kit']).map((a) => `<span class="pill">${esc(a)}</span>`).join('')}</div>
+          <div class="row-wrap">${(emp.assets || []).length ? emp.assets.map((a) => `<span class="pill">${esc(a)}</span>`).join('') : '<span class="muted" style="font-size:12.5px">No assets assigned</span>'}</div>
         </div>
 
         <div class="field">
           <label for="emp-note-input">HR Notes</label>
-          <textarea class="textarea" id="emp-note-input">${esc(emp.notes || '')}</textarea>
+          <textarea class="textarea" id="emp-note-input" placeholder="Add private HR notes...">${esc(emp.notes || '')}</textarea>
         </div>
 
         <div class="field">
@@ -392,7 +414,7 @@ function openCandidateDrawer(candId) {
         </div>
         <div class="grid-2" style="gap:12px;background:var(--bg-subtle);padding:14px;border-radius:var(--radius-md);border:1px solid var(--border)">
           <div><div class="meta-label">Email</div><div class="meta-val truncate" style="font-size:12.5px">${esc(c.email)}</div></div>
-          <div><div class="meta-label">Location</div><div class="meta-val">${esc(c.location)}</div></div>
+          <div><div class="meta-label">Location</div><div class="meta-val">${esc(c.location || '—')}</div></div>
           <div><div class="meta-label">Department</div><div class="meta-val">${esc(c.department)}</div></div>
           <div><div class="meta-label">Applied</div><div class="meta-val mono">${formatDate(c.appliedAt)}</div></div>
         </div>
@@ -404,7 +426,7 @@ function openCandidateDrawer(candId) {
         </div>
         <div class="field">
           <label for="cand-notes-input">Interview Notes</label>
-          <textarea class="textarea" id="cand-notes-input">${esc(c.notes || '')}</textarea>
+          <textarea class="textarea" id="cand-notes-input" placeholder="Add screening or interview notes...">${esc(c.notes || '')}</textarea>
         </div>
       </div>
     `,
@@ -421,13 +443,15 @@ function openAddEmployeeModal() {
     'Add New Employee',
     `
       <form id="add-emp-form" class="form-grid">
-        <div class="field"><label>Full Name *</label><input class="input" name="name" required placeholder="e.g. Rohan Nair" /></div>
-        <div class="field"><label>Work Email *</label><input class="input" name="email" type="email" required placeholder="name@nefroninfotech.com" /></div>
+        <div class="field"><label>Full Name *</label><input class="input" name="name" required placeholder="Employee full name" /></div>
+        <div class="field"><label>Work Email *</label><input class="input" name="email" type="email" required placeholder="name@${esc(state.company.domain || 'company.com')}" /></div>
         <div class="field"><label>Role / Title *</label><input class="input" name="role" required placeholder="e.g. Software Engineer" /></div>
         <div class="field"><label>Department</label><select class="select" name="department">${DEPARTMENTS.map((d) => `<option>${d}</option>`).join('')}</select></div>
-        <div class="field"><label>Location</label><input class="input" name="location" value="Kochi, IN" /></div>
+        <div class="field"><label>Phone</label><input class="input mono" name="phone" placeholder="+91 00000 00000" /></div>
+        <div class="field"><label>Manager / Reports To</label><input class="input" name="manager" placeholder="Optional" /></div>
+        <div class="field"><label>Location</label><input class="input" name="location" placeholder="City, Country" /></div>
         <div class="field"><label>Work Mode</label><select class="select" name="workMode"><option>Hybrid</option><option>Office</option><option>Remote</option></select></div>
-        <div class="field"><label>Monthly Salary (${state.company.currency})</label><input class="input mono" name="salary" type="number" min="0" value="95000" /></div>
+        <div class="field"><label>Monthly Salary (${esc(state.company.currency)})</label><input class="input mono" name="salary" type="number" min="0" value="0" /></div>
         <div class="field"><label>Start Date</label><input class="input mono" name="startDate" type="date" value="${TODAY}" /></div>
       </form>
     `,
@@ -436,6 +460,7 @@ function openAddEmployeeModal() {
 }
 
 function openRequestLeaveModal() {
+  if (!requireEmployeeFirst('request leave')) return;
   openModal(
     'Request Leave',
     `
@@ -448,8 +473,8 @@ function openRequestLeaveModal() {
         </div>
         <div class="field"><label>Leave Type</label><select class="select" name="type"><option>Annual</option><option>Sick</option><option>Casual</option><option>Parental</option></select></div>
         <div class="field"><label>Coverage Person</label><input class="input" name="cover" placeholder="Teammate covering tasks" /></div>
-        <div class="field"><label>Start Date *</label><input class="input mono" name="startDate" type="date" required value="2027-01-05" /></div>
-        <div class="field"><label>End Date *</label><input class="input mono" name="endDate" type="date" required value="2027-01-06" /></div>
+        <div class="field"><label>Start Date *</label><input class="input mono" name="startDate" type="date" required value="${TODAY}" /></div>
+        <div class="field"><label>End Date *</label><input class="input mono" name="endDate" type="date" required value="${TODAY}" /></div>
         <div class="field form-span-2"><label>Reason *</label><textarea class="textarea" name="reason" required placeholder="Brief context for your manager..."></textarea></div>
       </form>
     `,
@@ -457,15 +482,57 @@ function openRequestLeaveModal() {
   );
 }
 
+function openAddApprovalModal() {
+  if (!requireEmployeeFirst('create a request')) return;
+  openModal(
+    'Add Action Request',
+    `
+      <form id="add-approval-form" class="form-grid">
+        <div class="field">
+          <label>Employee</label>
+          <select class="select" name="employeeId">
+            ${state.employees.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label>Type</label>
+          <select class="select" name="kind"><option>Expense</option><option>Regularization</option><option>Asset</option><option>Other</option></select>
+        </div>
+        <div class="field form-span-2"><label>Title *</label><input class="input" name="title" required placeholder="e.g. Travel reimbursement or late check-in" /></div>
+        <div class="field form-span-2"><label>Details *</label><textarea class="textarea" name="detail" required placeholder="Amount, date, or brief context..."></textarea></div>
+      </form>
+    `,
+    `<button class="btn btn-secondary btn-sm" data-close="modal">Cancel</button><button class="btn btn-primary btn-sm" type="submit" form="add-approval-form">Add to Queue</button>`
+  );
+}
+
+function openAddScheduleModal() {
+  openModal(
+    'Add Schedule Event',
+    `
+      <form id="add-schedule-form" class="form-grid">
+        <div class="field form-span-2"><label>Event Title *</label><input class="input" name="title" required placeholder="e.g. Team onboarding sync or interview panel" /></div>
+        <div class="field"><label>Date &amp; Time *</label><input class="input" name="meta" required placeholder="e.g. Jan 10 · 11:00 AM" /></div>
+        <div class="field"><label>Category</label><select class="select" name="tag"><option>Interview</option><option>Payroll</option><option>Onboarding</option><option>Performance</option><option>Meeting</option></select></div>
+      </form>
+    `,
+    `<button class="btn btn-secondary btn-sm" data-close="modal">Cancel</button><button class="btn btn-primary btn-sm" type="submit" form="add-schedule-form">Add Event</button>`
+  );
+}
+
 function openAddCandidateModal() {
+  const roleField = state.jobs.length
+    ? `<select class="select" name="role">${state.jobs.map((j) => `<option>${esc(j.title)}</option>`).join('')}</select>`
+    : `<input class="input" name="role" required placeholder="e.g. Frontend Engineer" />`;
   openModal(
     'Add Candidate',
     `
       <form id="add-cand-form" class="form-grid">
         <div class="field"><label>Full Name *</label><input class="input" name="name" required placeholder="Candidate name" /></div>
         <div class="field"><label>Email *</label><input class="input" name="email" type="email" required placeholder="candidate@email.com" /></div>
-        <div class="field"><label>Role</label><select class="select" name="role">${state.jobs.map((j) => `<option>${esc(j.title)}</option>`).join('')}</select></div>
-        <div class="field"><label>Location</label><input class="input" name="location" value="Kochi, IN" /></div>
+        <div class="field"><label>Role *</label>${roleField}</div>
+        <div class="field"><label>Department</label><select class="select" name="department">${DEPARTMENTS.map((d) => `<option>${d}</option>`).join('')}</select></div>
+        <div class="field"><label>Location</label><input class="input" name="location" placeholder="City, Country" /></div>
         <div class="field"><label>Stage</label><select class="select" name="stage">${PIPELINE_STAGES.slice(0, 4).map((s) => `<option>${s}</option>`).join('')}</select></div>
         <div class="field"><label>Match Score (%)</label><input class="input mono" name="score" type="number" min="40" max="100" value="85" /></div>
         <div class="field form-span-2"><label>Notes</label><textarea class="textarea" name="notes" placeholder="Portfolio highlights or screening summary..."></textarea></div>
@@ -482,7 +549,7 @@ function openAddJobModal() {
       <form id="add-job-form" class="form-grid">
         <div class="field form-span-2"><label>Role Title *</label><input class="input" name="title" required placeholder="e.g. Mobile App Engineer" /></div>
         <div class="field"><label>Department</label><select class="select" name="department">${DEPARTMENTS.map((d) => `<option>${d}</option>`).join('')}</select></div>
-        <div class="field"><label>Open Positions</label><input class="input mono" name="open" type="number" min="1" max="20" value="1" /></div>
+        <div class="field"><label>Open Positions</label><input class="input mono" name="open" type="number" min="1" max="50" value="1" /></div>
       </form>
     `,
     `<button class="btn btn-secondary btn-sm" data-close="modal">Cancel</button><button class="btn btn-primary btn-sm" type="submit" form="add-job-form">Publish Role</button>`
@@ -490,16 +557,41 @@ function openAddJobModal() {
 }
 
 function openAddGoalModal() {
+  const ownerField = state.employees.length
+    ? `<select class="select" name="ownerId">${state.employees.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select>`
+    : `<select class="select" name="ownerId"><option value="">Unassigned (Company)</option></select>`;
   openModal(
     'Add Objective / Goal',
     `
       <form id="add-goal-form" class="form-grid">
         <div class="field form-span-2"><label>Objective Title *</label><input class="input" name="title" required placeholder="e.g. Reduce onboarding ramp time by 25%" /></div>
-        <div class="field"><label>Owner</label><select class="select" name="ownerId">${state.employees.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Due Date</label><input class="input mono" name="dueDate" type="date" value="2027-03-31" /></div>
+        <div class="field"><label>Owner</label>${ownerField}</div>
+        <div class="field"><label>Department</label><select class="select" name="department">${DEPARTMENTS.map((d) => `<option>${d}</option>`).join('')}</select></div>
+        <div class="field form-span-2"><label>Due Date</label><input class="input mono" name="dueDate" type="date" value="${TODAY}" /></div>
       </form>
     `,
     `<button class="btn btn-secondary btn-sm" data-close="modal">Cancel</button><button class="btn btn-primary btn-sm" type="submit" form="add-goal-form">Create Goal</button>`
+  );
+}
+
+function openAddReviewModal() {
+  if (!requireEmployeeFirst('schedule a review')) return;
+  openModal(
+    'Add Performance Review',
+    `
+      <form id="add-review-form" class="form-grid">
+        <div class="field">
+          <label>Employee</label>
+          <select class="select" name="employeeId">
+            ${state.employees.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label>Reviewer Name</label><input class="input" name="reviewer" placeholder="Manager or peer name" /></div>
+        <div class="field"><label>Cycle</label><input class="input" name="cycle" value="${esc(state.payroll.cycle)}" /></div>
+        <div class="field"><label>Initial Status</label><select class="select" name="status"><option>Pending</option><option>Completed</option></select></div>
+      </form>
+    `,
+    `<button class="btn btn-secondary btn-sm" data-close="modal">Cancel</button><button class="btn btn-primary btn-sm" type="submit" form="add-review-form">Add Review</button>`
   );
 }
 
@@ -513,7 +605,7 @@ function openReviewModal(reviewId) {
       <form id="review-form" data-id="${esc(rev.id)}" class="stack-md">
         <div class="field">
           <label>Overall Rating (1.0 – 5.0)</label>
-          <input class="input mono" name="rating" type="number" step="0.1" min="1" max="5" required value="${rev.rating ?? 4.2}" />
+          <input class="input mono" name="rating" type="number" step="0.1" min="1" max="5" required value="${rev.rating ?? 4.0}" />
         </div>
         <div class="field">
           <label>Reviewer Summary *</label>
@@ -532,7 +624,7 @@ function openAddOnboardingModal() {
       <form id="add-ob-form" class="form-grid">
         <div class="field"><label>Employee Name *</label><input class="input" name="employeeName" required placeholder="New hire name" /></div>
         <div class="field"><label>Role *</label><input class="input" name="role" required placeholder="Role title" /></div>
-        <div class="field"><label>Start Date</label><input class="input mono" name="startDate" type="date" value="2027-01-12" /></div>
+        <div class="field"><label>Start Date</label><input class="input mono" name="startDate" type="date" value="${TODAY}" /></div>
         <div class="field"><label>Workflow Type</label><select class="select" name="type"><option>Onboarding</option><option>Pre-boarding</option></select></div>
       </form>
     `,
@@ -587,7 +679,12 @@ function getPaletteItems(q) {
   const query = q.trim().toLowerCase();
   const actions = [
     { group: 'Quick Actions', label: 'Add New Employee', hint: 'Action', run: () => openAddEmployeeModal() },
+    { group: 'Quick Actions', label: 'Create Open Role', hint: 'Action', run: () => openAddJobModal() },
+    { group: 'Quick Actions', label: 'Add Candidate', hint: 'Action', run: () => openAddCandidateModal() },
     { group: 'Quick Actions', label: 'Request Leave', hint: 'Action', run: () => openRequestLeaveModal() },
+    { group: 'Quick Actions', label: 'Add Goal', hint: 'Action', run: () => openAddGoalModal() },
+    { group: 'Quick Actions', label: 'Launch Onboarding Checklist', hint: 'Action', run: () => openAddOnboardingModal() },
+    { group: 'Quick Actions', label: 'Add Schedule Event', hint: 'Action', run: () => openAddScheduleModal() },
     { group: 'Quick Actions', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, hint: 'Theme', run: () => toggleTheme() },
     { group: 'Quick Actions', label: state.attendanceSession.clockedIn ? 'Clock Out' : 'Clock In', hint: 'Time', run: () => handleClockToggle() },
   ];
@@ -604,7 +701,7 @@ function getPaletteItems(q) {
     run: () => openEmployeeDrawer(e.id),
   }));
   const all = [...actions, ...pages, ...people];
-  return query ? all.filter((x) => x.label.toLowerCase().includes(query) || x.hint.toLowerCase().includes(query)) : all.slice(0, 12);
+  return query ? all.filter((x) => x.label.toLowerCase().includes(query) || x.hint.toLowerCase().includes(query)) : all.slice(0, 14);
 }
 
 function renderPalette() {
@@ -660,13 +757,13 @@ function closePalette() {
 // ============================================================================
 function handleClockToggle() {
   const s = state.attendanceSession;
-  const me = state.employees.find((e) => e.id === state.currentUserId);
+  const me = state.currentUserId ? state.employees.find((e) => e.id === state.currentUserId) : null;
   if (s.clockedIn) {
-    const now = Date.now();
-    const diff = now - (s.clockInTime || now);
+    const nowMs = Date.now();
+    const diff = nowMs - (s.clockInTime || nowMs);
     s.totalTodayMs += diff;
-    const inStr = new Date(s.clockInTime || now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-    const outStr = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const inStr = new Date(s.clockInTime || nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    const outStr = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
     s.logs.unshift({
       date: TODAY,
       inTime: inStr,
@@ -765,7 +862,6 @@ document.addEventListener('click', (e) => {
   const action = actEl.dataset.action;
   const id = actEl.dataset.id;
 
-  // Prevent candidate card click when clicking nested button
   if (action === 'open-candidate' && e.target.closest('button')) return;
 
   switch (action) {
@@ -821,6 +917,18 @@ document.addEventListener('click', (e) => {
       showToast(`Request ${ap.status.toLowerCase()}`, ap.status === 'Approved' ? 'ok' : 'warn');
       break;
     }
+    case 'open-add-approval':
+      openAddApprovalModal();
+      break;
+    case 'open-add-schedule':
+      openAddScheduleModal();
+      break;
+    case 'delete-schedule':
+      state.schedule = state.schedule.filter((s) => s.id !== id);
+      persist();
+      renderView();
+      showToast('Event removed', 'warn');
+      break;
     case 'open-employee':
       openEmployeeDrawer(id);
       break;
@@ -842,6 +950,7 @@ document.addEventListener('click', (e) => {
     case 'delete-employee': {
       const emp = state.employees.find((x) => x.id === id);
       state.employees = state.employees.filter((x) => x.id !== id);
+      if (state.currentUserId === id) state.currentUserId = state.employees[0]?.id || null;
       persist();
       closeDrawer();
       renderView();
@@ -913,19 +1022,20 @@ document.addEventListener('click', (e) => {
         phone: '—',
         role: c.role,
         department: c.department,
-        manager: 'Nikhil S T',
-        location: c.location,
+        manager: '—',
+        location: c.location || '—',
         workMode: 'Hybrid',
         startDate: TODAY,
-        salary: 110000,
+        salary: 0,
         status: 'Onboarding',
         todayAttendance: 'Present',
-        checkIn: '09:30',
+        checkIn: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
         leaveBalance: { ...state.company.leavePolicy },
-        assets: ['Standard Laptop Kit'],
+        assets: [],
         notes: c.notes || '',
       };
       state.employees.push(newEmp);
+      if (!state.currentUserId) state.currentUserId = newEmp.id;
       state.candidates = state.candidates.filter((x) => x.id !== id);
       state.onboarding.unshift({
         id: 'ob-' + Date.now(),
@@ -961,11 +1071,32 @@ document.addEventListener('click', (e) => {
     case 'open-add-goal':
       openAddGoalModal();
       break;
+    case 'delete-goal':
+      state.goals = state.goals.filter((g) => g.id !== id);
+      persist();
+      renderView();
+      showToast('Goal deleted', 'warn');
+      break;
+    case 'open-add-review':
+      openAddReviewModal();
+      break;
     case 'open-review':
       openReviewModal(id);
       break;
+    case 'delete-review':
+      state.reviews = state.reviews.filter((r) => r.id !== id);
+      persist();
+      renderView();
+      showToast('Review deleted', 'warn');
+      break;
     case 'open-add-onboarding':
       openAddOnboardingModal();
+      break;
+    case 'delete-onboarding':
+      state.onboarding = state.onboarding.filter((o) => o.id !== id);
+      persist();
+      renderView();
+      showToast('Checklist removed', 'warn');
       break;
     case 'toggle-ob-task': {
       const ob = state.onboarding.find((o) => o.id === actEl.dataset.ob);
@@ -996,7 +1127,7 @@ document.addEventListener('click', (e) => {
     case 'export-payroll': {
       const { rows } = computePayrollSummary(state);
       exportCSV(
-        'nefron-payroll-dec-2026.csv',
+        `nefron-payroll-${state.payroll.cycle.toLowerCase().replace(/\s+/g, '-')}.csv`,
         ['ID', 'Name', 'Base', 'Bonus', 'Gross', 'Tax', 'Net'],
         rows.map((r) => [r.emp.code, r.emp.name, r.base, r.bonus, r.gross, r.tax, r.net])
       );
@@ -1017,7 +1148,7 @@ document.addEventListener('click', (e) => {
     case 'reset-data':
       state = resetState();
       renderView();
-      showToast('Demo data restored', 'warn');
+      showToast('All workspace data cleared', 'warn');
       break;
   }
 });
@@ -1085,22 +1216,23 @@ document.addEventListener('submit', (e) => {
       code,
       name: String(fd.get('name')).trim(),
       email: String(fd.get('email')).trim(),
-      phone: '—',
+      phone: String(fd.get('phone') || '').trim() || '—',
       role: String(fd.get('role')).trim(),
       department: String(fd.get('department')),
-      manager: 'Nikhil S T',
-      location: String(fd.get('location') || 'Kochi, IN'),
+      manager: String(fd.get('manager') || '').trim() || '—',
+      location: String(fd.get('location') || '').trim() || '—',
       workMode: String(fd.get('workMode')),
       startDate: String(fd.get('startDate') || TODAY),
-      salary: Number(fd.get('salary')) || 90000,
+      salary: Number(fd.get('salary')) || 0,
       status: 'Active',
       todayAttendance: fd.get('workMode') === 'Remote' ? 'Remote' : 'Present',
-      checkIn: '09:15',
+      checkIn: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
       leaveBalance: { ...state.company.leavePolicy },
-      assets: ['Standard Laptop Kit'],
+      assets: [],
       notes: '',
     };
     state.employees.unshift(emp);
+    if (!state.currentUserId) state.currentUserId = emp.id;
     addNotification(`${emp.name} (${emp.code}) joined ${emp.department}.`, 'people');
     persist();
     closeModal();
@@ -1138,20 +1270,54 @@ document.addEventListener('submit', (e) => {
     showToast('Leave request submitted', 'ok');
   }
 
+  if (form.id === 'add-approval-form') {
+    e.preventDefault();
+    const title = String(fd.get('title')).trim();
+    state.approvals.unshift({
+      id: 'ap-' + Date.now(),
+      kind: String(fd.get('kind')),
+      employeeId: String(fd.get('employeeId')),
+      title,
+      detail: String(fd.get('detail')).trim(),
+      date: TODAY,
+      status: 'Pending',
+    });
+    addNotification(`New ${fd.get('kind')} request: ${title}`, 'overview');
+    persist();
+    closeModal();
+    renderView();
+    showToast('Request added to Action Queue', 'ok');
+  }
+
+  if (form.id === 'add-schedule-form') {
+    e.preventDefault();
+    const title = String(fd.get('title')).trim();
+    state.schedule.unshift({
+      id: 'sc-' + Date.now(),
+      title,
+      meta: String(fd.get('meta')).trim(),
+      tag: String(fd.get('tag')),
+    });
+    persist();
+    closeModal();
+    renderView();
+    showToast('Event added to schedule', 'ok');
+  }
+
   if (form.id === 'add-cand-form') {
     e.preventDefault();
-    const role = String(fd.get('role'));
+    const role = String(fd.get('role')).trim();
     const job = state.jobs.find((j) => j.title === role);
     const name = String(fd.get('name')).trim();
     state.candidates.unshift({
       id: 'c-' + Date.now(),
       name,
       role,
-      department: job?.department || 'Engineering',
+      department: job?.department || String(fd.get('department') || 'Engineering'),
       stage: String(fd.get('stage')),
       score: Math.min(100, Math.max(40, Number(fd.get('score')) || 80)),
       email: String(fd.get('email')).trim(),
-      location: String(fd.get('location') || 'Kochi, IN'),
+      location: String(fd.get('location') || '').trim() || '—',
       appliedAt: TODAY,
       notes: String(fd.get('notes') || '').trim(),
     });
@@ -1179,20 +1345,38 @@ document.addEventListener('submit', (e) => {
 
   if (form.id === 'add-goal-form') {
     e.preventDefault();
-    const owner = state.employees.find((x) => x.id === fd.get('ownerId'));
+    const ownerId = String(fd.get('ownerId') || '');
+    const owner = ownerId ? state.employees.find((x) => x.id === ownerId) : null;
     state.goals.unshift({
       id: 'g-' + Date.now(),
       title: String(fd.get('title')).trim(),
-      ownerId: String(fd.get('ownerId')),
-      department: owner?.department || 'Engineering',
+      ownerId: ownerId || null,
+      department: String(fd.get('department') || owner?.department || 'Operations'),
       progress: 0,
-      dueDate: String(fd.get('dueDate') || '2027-03-31'),
+      dueDate: String(fd.get('dueDate') || TODAY),
       status: 'Pending',
     });
     persist();
     closeModal();
     renderView();
     showToast('New goal created', 'ok');
+  }
+
+  if (form.id === 'add-review-form') {
+    e.preventDefault();
+    state.reviews.unshift({
+      id: 'r-' + Date.now(),
+      employeeId: String(fd.get('employeeId')),
+      reviewer: String(fd.get('reviewer') || '').trim() || 'Manager',
+      cycle: String(fd.get('cycle') || state.payroll.cycle),
+      rating: null,
+      status: String(fd.get('status') || 'Pending'),
+      note: '',
+    });
+    persist();
+    closeModal();
+    renderView();
+    showToast('Performance review added', 'ok');
   }
 
   if (form.id === 'review-form') {
