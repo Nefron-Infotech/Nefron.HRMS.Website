@@ -1,17 +1,17 @@
-import { createSeedState } from './data.js';
+import { createFreshState } from './data.js';
 
-const STORAGE_KEY = 'nefron-hrms-state-v1';
+const STORAGE_KEY = 'nefron-hrms-state-v2';
 const THEME_KEY = 'nefron-hrms-theme';
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createSeedState();
+    if (!raw) return createFreshState();
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.employees)) return createSeedState();
+    if (!parsed || !Array.isArray(parsed.employees)) return createFreshState();
     return parsed;
   } catch {
-    return createSeedState();
+    return createFreshState();
   }
 }
 
@@ -24,9 +24,9 @@ export function saveState(state) {
 }
 
 export function resetState() {
-  const seed = createSeedState();
-  saveState(seed);
-  return seed;
+  const fresh = createFreshState();
+  saveState(fresh);
+  return fresh;
 }
 
 export function getTheme() {
