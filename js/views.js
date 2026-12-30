@@ -23,8 +23,9 @@ function avatar(name, id, size = '') {
 // ============================================================================
 // 1. OVERVIEW
 // ============================================================================
-export function renderOverview(state, ui) {
-  const user = getEmp(state, state.currentUserId) || state.employees[0];
+export function renderOverview(state) {
+  const user = state.currentUserId ? getEmp(state, state.currentUserId) : state.employees[0];
+  const hasEmployees = state.employees.length > 0;
   const presentCount = state.employees.filter((e) => ['Present', 'Remote', 'Late'].includes(e.todayAttendance)).length;
   const remoteCount = state.employees.filter((e) => e.todayAttendance === 'Remote').length;
   const pendingLeaves = state.leaves.filter((l) => l.status === 'Pending');
@@ -83,34 +84,47 @@ export function renderOverview(state, ui) {
   })).filter((d) => d.count > 0).sort((a, b) => b.count - a.count);
   const maxDept = Math.max(1, ...deptCounts.map((d) => d.count));
 
-  // Weekly attendance SVG stacked bars
-  const maxBar = Math.max(...state.weeklyAttendance.map((w) => w.present + w.remote + w.leave), 1);
-  const barChartSvg = `
-    <svg viewBox="0 0 420 156" width="100%" height="156" role="img" aria-label="7-day attendance distribution">
-      ${[0, 0.5, 1].map((t) => {
-        const y = 122 - t * 98;
-        return `<line x1="8" y1="${y}" x2="412" y2="${y}" stroke="var(--border)" stroke-dasharray="${t === 0 ? '' : '3 3'}" />`;
-      }).join('')}
-      ${state.weeklyAttendance.map((w, i) => {
-        const x = 22 + i * 56;
-        const barW = 28;
-        const hP = (w.present / maxBar) * 96;
-        const hR = (w.remote / maxBar) * 96;
-        const hL = (w.leave / maxBar) * 96;
-        const yP = 122 - hP;
-        const yR = yP - hR;
-        const yL = yR - hL;
-        return `
-          <g>
-            <rect x="${x}" y="${yP}" width="${barW}" height="${hP}" rx="3" fill="var(--chart-office)" />
-            <rect x="${x}" y="${yR}" width="${barW}" height="${Math.max(0, hR - 1)}" rx="2" fill="var(--chart-remote)" />
-            ${hL > 0 ? `<rect x="${x}" y="${yL}" width="${barW}" height="${Math.max(0, hL - 1)}" rx="2" fill="var(--chart-leave)" opacity="0.85" />` : ''}
-            <text x="${x + barW / 2}" y="142" text-anchor="middle" font-size="11" fill="var(--ink-muted)" font-family="var(--font-mono)">${esc(w.day)}</text>
-          </g>
-        `;
-      }).join('')}
-    </svg>
-  `;
+  // Weekly attendance bar chart: show live bar when employees exist, else clean empty state
+  const liveOffice = state.employees.filter((e) => e.todayAttendance === 'Present' || e.todayAttendance === 'Late').length;
+  const liveLeave = state.employees.filter((e) => e.todayAttendance === 'On Leave').length;
+  const chartData = state.weeklyAttendance.length
+    ? state.weeklyAttendance
+    : hasEmployees
+      ? [{ day: 'Today', present: liveOffice, remote: remoteCount, leave: liveLeave }]
+      : [];
+
+  const maxBar = chartData.length ? Math.max(...chartData.map((w) => w.present + w.remote + w.leave), 1) : 1;
+  const barChartSvg = chartData.length
+    ? `
+      <svg viewBox="0 0 420 156" width="100%" height="156" role="img" aria-label="Attendance distribution">
+        ${[0, 0.5, 1].map((t) => {
+          const y = 122 - t * 98;
+          return `<line x1="8" y1="${y}" x2="412" y2="${y}" stroke="var(--border)" stroke-dasharray="${t === 0 ? '' : '3 3'}" />`;
+        }).join('')}
+        ${chartData.map((w, i) => {
+          const step = chartData.length === 1 ? 0 : Math.min(56, 360 / chartData.length);
+          const x = chartData.length === 1 ? 190 : 22 + i * step;
+          const barW = chartData.length === 1 ? 40 : 28;
+          const hP = (w.present / maxBar) * 96;
+          const hR = (w.remote / maxBar) * 96;
+          const hL = (w.leave / maxBar) * 96;
+          const yP = 122 - hP;
+          const yR = yP - hR;
+          const yL = yR - hL;
+          return `
+            <g>
+              <rect x="${x}" y="${yP}" width="${barW}" height="${hP}" rx="3" fill="var(--chart-office)" />
+              <rect x="${x}" y="${yR}" width="${barW}" height="${Math.max(0, hR - 1)}" rx="2" fill="var(--chart-remote)" />
+              ${hL > 0 ? `<rect x="${x}" y="${yL}" width="${barW}" height="${Math.max(0, hL - 1)}" rx="2" fill="var(--chart-leave)" opacity="0.85" />` : ''}
+              <text x="${x + barW / 2}" y="142" text-anchor="middle" font-size="11" fill="var(--ink-muted)" font-family="var(--font-mono)">${esc(w.day)}</text>
+            </g>
+          `;
+        }).join('')}
+      </svg>
+    `
+    : `<div class="empty-state" style="padding:36px 16px"><strong>No attendance data yet</strong>Add employees and track check-ins to populate this chart.<div><button class="btn btn-secondary btn-xs" style="margin-top:12px" data-action="open-add-employee">${icons.userPlus} Add Employee</button></div></div>`;
+
+  const attendancePct = hasEmployees ? Math.round((presentCount / state.employees.length) * 100) : 0;
 
   return `
     <div class="stack-lg view-animate">
@@ -118,8 +132,19 @@ export function renderOverview(state, ui) {
       <section class="overview-hero">
         <div>
           <div class="hero-eyebrow">${esc(state.company.name)} · People Operations</div>
-          <h2 class="hero-title">Good evening, ${esc(user?.name.split(' ')[0] || 'Team')}.</h2>
-          <p class="hero-sub">${presentCount} of ${state.employees.length} team members active today · ${totalPending} ${totalPending === 1 ? 'request needs' : 'requests need'} your review.</p>
+          <h2 class="hero-title">${user ? `Welcome back, ${esc(user.name.split(' ')[0])}.` : `Welcome to ${esc(state.company.name)}.`}</h2>
+          <p class="hero-sub">${
+            hasEmployees
+              ? `${presentCount} of ${state.employees.length} team members active today · ${totalPending} ${totalPending === 1 ? 'request needs' : 'requests need'} your review.`
+              : `Your workspace is fresh and ready. Add your first team member to start managing people, leave, and payroll.`
+          }</p>
+          ${!hasEmployees ? `
+            <div class="row-wrap" style="margin-top:14px">
+              <button class="btn btn-sm" style="background:#ffffff;color:#10253d;border-color:#ffffff;font-weight:600" data-action="open-add-employee">${icons.userPlus} Add First Employee</button>
+              <button class="btn btn-sm" style="background:transparent;color:#ffffff;border-color:rgba(255,255,255,0.35)" data-action="open-add-job">${icons.plus} Create Open Role</button>
+              <button class="btn btn-sm" style="background:transparent;color:#ffffff;border-color:rgba(255,255,255,0.35)" data-action="open-add-schedule">${icons.plus} Add Event</button>
+            </div>
+          ` : ''}
         </div>
         <div class="shift-panel">
           <div>
@@ -137,17 +162,17 @@ export function renderOverview(state, ui) {
         <div class="kpi-card">
           <div class="kpi-top"><span>Total Headcount</span><span class="kpi-icon">${icons.people}</span></div>
           <div class="kpi-value">${state.employees.length}</div>
-          <div class="kpi-foot"><span class="delta-up">+2 this quarter</span> · ${state.employees.filter((e) => e.status === 'Onboarding').length} onboarding</div>
+          <div class="kpi-foot">${hasEmployees ? `${state.employees.filter((e) => e.status === 'Onboarding').length} onboarding` : `<button class="btn btn-ghost btn-xs" style="padding:0;height:auto;color:var(--accent)" data-action="open-add-employee">${icons.plus} Add employee</button>`}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-top"><span>Present Today</span><span class="kpi-icon">${icons.attendance}</span></div>
           <div class="kpi-value">${presentCount}<span style="font-size:16px;color:var(--ink-muted);font-weight:500"> / ${state.employees.length}</span></div>
-          <div class="kpi-foot"><span class="delta-accent">${Math.round((presentCount / Math.max(1, state.employees.length)) * 100)}% attendance</span> · ${remoteCount} remote</div>
+          <div class="kpi-foot">${hasEmployees ? `<span class="delta-accent">${attendancePct}% attendance</span> · ${remoteCount} remote` : 'No check-ins recorded yet'}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-top"><span>Pending Approvals</span><span class="kpi-icon">${icons.leave}</span></div>
           <div class="kpi-value">${totalPending}</div>
-          <div class="kpi-foot"><span class="${totalPending > 0 ? 'delta-warn' : 'delta-up'}">${pendingLeaves.length} leave</span> · ${pendingApprovals.length} ops requests</div>
+          <div class="kpi-foot"><span class="${totalPending > 0 ? 'delta-warn' : 'muted'}">${pendingLeaves.length} leave</span> · ${pendingApprovals.length} ops requests</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-top"><span>Payroll · ${esc(state.payroll.cycle.split(' ')[0])}</span><span class="kpi-icon">${icons.payroll}</span></div>
@@ -164,11 +189,14 @@ export function renderOverview(state, ui) {
               <h3 class="card-title">Action Queue</h3>
               <p class="card-desc">One-click approvals across leave, attendance, and expenses</p>
             </div>
-            <span class="pill ${totalPending ? 'pill-warn' : 'pill-ok'}">${totalPending} open</span>
+            <div class="row" style="gap:8px">
+              <span class="pill ${totalPending ? 'pill-warn' : 'pill-ok'}">${totalPending} open</span>
+              <button class="btn btn-secondary btn-xs" data-action="open-add-approval">${icons.plus} Add Request</button>
+            </div>
           </div>
           ${queueItems.length
             ? `<div>${queueItems.join('')}</div>`
-            : `<div class="empty-state"><strong>All caught up</strong>No pending requests require attention right now.</div>`}
+            : `<div class="empty-state"><strong>No pending requests</strong>Leave, regularization, and expense requests will appear here.</div>`}
         </div>
 
         <div class="card">
@@ -177,18 +205,24 @@ export function renderOverview(state, ui) {
               <h3 class="card-title">Upcoming Schedule</h3>
               <p class="card-desc">Key people &amp; payroll milestones</p>
             </div>
+            <button class="btn btn-secondary btn-xs" data-action="open-add-schedule">${icons.plus} Add Event</button>
           </div>
-          <div>
-            ${state.schedule.map((item) => `
-              <div class="list-item">
-                <div style="min-width:0">
-                  <div class="list-item-title truncate">${esc(item.title)}</div>
-                  <div class="list-item-sub">${esc(item.meta)}</div>
+          ${state.schedule.length ? `
+            <div>
+              ${state.schedule.map((item) => `
+                <div class="list-item">
+                  <div style="min-width:0;flex:1">
+                    <div class="list-item-title truncate">${esc(item.title)}</div>
+                    <div class="list-item-sub">${esc(item.meta)}</div>
+                  </div>
+                  <div class="row" style="gap:6px;flex-shrink:0">
+                    <span class="pill pill-accent">${esc(item.tag)}</span>
+                    <button class="icon-btn" style="width:26px;height:26px" data-action="delete-schedule" data-id="${esc(item.id)}" title="Remove event" aria-label="Remove event">${icons.x}</button>
+                  </div>
                 </div>
-                <span class="pill pill-accent">${esc(item.tag)}</span>
-              </div>
-            `).join('')}
-          </div>
+              `).join('')}
+            </div>
+          ` : `<div class="empty-state"><strong>No upcoming events</strong>Add interviews, payroll dates, or team milestones.<div><button class="btn btn-secondary btn-xs" style="margin-top:12px" data-action="open-add-schedule">${icons.plus} Add Event</button></div></div>`}
         </div>
       </section>
 
@@ -198,7 +232,7 @@ export function renderOverview(state, ui) {
           <div class="card-header">
             <div>
               <h3 class="card-title">Attendance Trend</h3>
-              <p class="card-desc">Last 7 working days across office, remote, and leave</p>
+              <p class="card-desc">Live overview across office, remote, and leave</p>
             </div>
             <div class="row" style="gap:12px;font-size:11.5px;color:var(--ink-muted)">
               <span class="row" style="gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:var(--chart-office);display:inline-block"></span>Office</span>
@@ -217,19 +251,21 @@ export function renderOverview(state, ui) {
             </div>
             <button class="btn btn-ghost btn-xs" data-nav="people">Directory ${icons.arrowRight}</button>
           </div>
-          <div class="card-padded stack-sm">
-            ${deptCounts.map(({ dept, count }) => `
-              <div>
-                <div class="row-between" style="font-size:12.5px;margin-bottom:5px">
-                  <span class="ink" style="font-weight:500">${esc(dept)}</span>
-                  <span class="mono muted">${count}</span>
+          ${deptCounts.length ? `
+            <div class="card-padded stack-sm">
+              ${deptCounts.map(({ dept, count }) => `
+                <div>
+                  <div class="row-between" style="font-size:12.5px;margin-bottom:5px">
+                    <span class="ink" style="font-weight:500">${esc(dept)}</span>
+                    <span class="mono muted">${count}</span>
+                  </div>
+                  <div class="progress">
+                    <div class="progress-fill" style="width:${Math.round((count / maxDept) * 100)}%"></div>
+                  </div>
                 </div>
-                <div class="progress">
-                  <div class="progress-fill" style="width:${Math.round((count / maxDept) * 100)}%"></div>
-                </div>
-              </div>
-            `).join('')}
-          </div>
+              `).join('')}
+            </div>
+          ` : `<div class="empty-state"><strong>No departments populated yet</strong>Add team members to see headcount breakdown.<div><button class="btn btn-primary btn-xs" style="margin-top:12px" data-action="open-add-employee">${icons.userPlus} Add Employee</button></div></div>`}
         </div>
       </section>
     </div>
@@ -275,12 +311,19 @@ export function renderPeople(state, ui) {
             <button class="tab ${mode === 'table' ? 'active' : ''}" data-set="peopleView" data-val="table" title="Table view">${icons.list}</button>
             <button class="tab ${mode === 'grid' ? 'active' : ''}" data-set="peopleView" data-val="grid" title="Grid view">${icons.grid}</button>
           </div>
-          <button class="btn btn-secondary btn-sm" data-action="export-people">${icons.download} Export</button>
+          ${state.employees.length ? `<button class="btn btn-secondary btn-sm" data-action="export-people">${icons.download} Export</button>` : ''}
           <button class="btn btn-primary btn-sm" data-action="open-add-employee">${icons.userPlus} Add Employee</button>
         </div>
       </div>
 
-      ${mode === 'table' ? `
+      ${!state.employees.length ? `
+        <div class="card empty-state" style="padding:56px 24px">
+          <div class="kpi-icon" style="margin:0 auto 14px;width:44px;height:44px">${icons.people}</div>
+          <strong style="font-size:16px">Your directory is empty</strong>
+          <p style="max-width:380px;margin:4px auto 18px">Add your first employee to start tracking attendance, leave balances, payroll, and performance reviews.</p>
+          <button class="btn btn-primary btn-sm" data-action="open-add-employee">${icons.userPlus} Add First Employee</button>
+        </div>
+      ` : mode === 'table' ? `
         <div class="card">
           <div class="table-wrap">
             <table class="table">
@@ -344,7 +387,7 @@ export function renderPeople(state, ui) {
         </div>
       `}
 
-      <div class="muted" style="font-size:12px">Showing <span class="mono ink">${filtered.length}</span> of <span class="mono">${state.employees.length}</span> employees</div>
+      ${state.employees.length ? `<div class="muted" style="font-size:12px">Showing <span class="mono ink">${filtered.length}</span> of <span class="mono">${state.employees.length}</span> employees</div>` : ''}
     </div>
   `;
 }
@@ -401,45 +444,51 @@ export function renderAttendance(state, ui) {
                 <button class="tab ${filter === st ? 'active' : ''}" data-set="attFilter" data-val="${st}">${st}</button>
               `).join('')}
             </div>
-            <button class="btn btn-secondary btn-sm" data-action="export-attendance">${icons.download} CSV</button>
+            ${state.employees.length
+              ? `<button class="btn btn-secondary btn-sm" data-action="export-attendance">${icons.download} CSV</button>`
+              : `<button class="btn btn-primary btn-sm" data-action="open-add-employee">${icons.userPlus} Add Employee</button>`}
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th>Department</th>
-                <th>Check-In</th>
-                <th>Status</th>
-                <th style="text-align:right">Quick Override</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered.map((e) => `
+        ${!state.employees.length ? `
+          <div class="empty-state"><strong>No employees registered yet</strong>Add team members to track daily attendance.<div><button class="btn btn-primary btn-xs" style="margin-top:12px" data-action="open-add-employee">${icons.userPlus} Add First Employee</button></div></div>
+        ` : `
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
                 <tr>
-                  <td>
-                    <div class="person-cell">
-                      ${avatar(e.name, e.id, 'avatar-sm')}
-                      <div>
-                        <div class="person-name">${esc(e.name)}</div>
-                        <div class="person-sub mono">${esc(e.code)}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td>${esc(e.department)}</td>
-                  <td class="mono muted">${esc(e.checkIn || '—')}</td>
-                  <td>${pill(e.todayAttendance)}</td>
-                  <td style="text-align:right">
-                    <select class="select select-inline" style="height:30px;min-width:120px;font-size:12px" data-action="override-att" data-id="${esc(e.id)}">
-                      ${['Present', 'Remote', 'Late', 'On Leave', 'Absent'].map((s) => `<option value="${s}" ${e.todayAttendance === s ? 'selected' : ''}>${s}</option>`).join('')}
-                    </select>
-                  </td>
+                  <th>Employee</th>
+                  <th>Department</th>
+                  <th>Check-In</th>
+                  <th>Status</th>
+                  <th style="text-align:right">Quick Override</th>
                 </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                ${filtered.length ? filtered.map((e) => `
+                  <tr>
+                    <td>
+                      <div class="person-cell">
+                        ${avatar(e.name, e.id, 'avatar-sm')}
+                        <div>
+                          <div class="person-name">${esc(e.name)}</div>
+                          <div class="person-sub mono">${esc(e.code)}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>${esc(e.department)}</td>
+                    <td class="mono muted">${esc(e.checkIn || '—')}</td>
+                    <td>${pill(e.todayAttendance)}</td>
+                    <td style="text-align:right">
+                      <select class="select select-inline" style="height:30px;min-width:120px;font-size:12px" data-action="override-att" data-id="${esc(e.id)}">
+                        ${['Present', 'Remote', 'Late', 'On Leave', 'Absent'].map((s) => `<option value="${s}" ${e.todayAttendance === s ? 'selected' : ''}>${s}</option>`).join('')}
+                      </select>
+                    </td>
+                  </tr>
+                `).join('') : `<tr><td colspan="5"><div class="empty-state">No employees with status "${esc(filter)}".</div></td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `}
       </div>
 
       <div class="card">
@@ -447,23 +496,25 @@ export function renderAttendance(state, ui) {
           <h3 class="card-title">Recent Shift Logs</h3>
           <span class="muted" style="font-size:12px">Your personal timesheet history</span>
         </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Date</th><th>Check-In</th><th>Check-Out</th><th>Mode</th><th>Total Hours</th><th>Status</th></tr></thead>
-            <tbody>
-              ${session.logs.map((l) => `
-                <tr>
-                  <td class="mono">${formatDate(l.date)}</td>
-                  <td class="mono muted">${esc(l.inTime)}</td>
-                  <td class="mono muted">${esc(l.outTime)}</td>
-                  <td>${esc(l.mode)}</td>
-                  <td class="mono ink" style="font-weight:500">${esc(l.hours)}</td>
-                  <td>${pill(l.status)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
+        ${session.logs.length ? `
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>Date</th><th>Check-In</th><th>Check-Out</th><th>Mode</th><th>Total Hours</th><th>Status</th></tr></thead>
+              <tbody>
+                ${session.logs.map((l) => `
+                  <tr>
+                    <td class="mono">${formatDate(l.date)}</td>
+                    <td class="mono muted">${esc(l.inTime)}</td>
+                    <td class="mono muted">${esc(l.outTime)}</td>
+                    <td>${esc(l.mode)}</td>
+                    <td class="mono ink" style="font-weight:500">${esc(l.hours)}</td>
+                    <td>${pill(l.status)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="empty-state"><strong>No shift logs recorded yet</strong>Click <strong>Clock In</strong> above to start tracking your shift.</div>`}
       </div>
     </div>
   `;
@@ -473,13 +524,13 @@ export function renderAttendance(state, ui) {
 // 4. LEAVE MANAGEMENT
 // ============================================================================
 export function renderLeave(state, ui) {
-  const user = getEmp(state, state.currentUserId) || state.employees[0];
+  const user = state.currentUserId ? getEmp(state, state.currentUserId) : state.employees[0];
   const tab = ui.leaveTab || 'Pending';
   const filtered = state.leaves.filter((l) => tab === 'All' || l.status === tab);
 
-  // Team calendar month (defaults to Dec 2026)
-  const calYear = ui.calYear ?? 2026;
-  const calMonth = ui.calMonth ?? 11; // 0-indexed (11 = December)
+  const now = new Date();
+  const calYear = ui.calYear ?? now.getFullYear();
+  const calMonth = ui.calMonth ?? now.getMonth();
   const firstDay = new Date(calYear, calMonth, 1);
   const startOffset = firstDay.getDay();
   const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
@@ -507,27 +558,28 @@ export function renderLeave(state, ui) {
     `);
   }
 
-  const bal = user?.leaveBalance || { annual: 14, sick: 8, casual: 4 };
   const pol = state.company.leavePolicy;
+  const bal = user?.leaveBalance || { ...pol };
 
   return `
     <div class="stack-lg view-animate">
       <div class="row-between">
-        <div>
-          <p class="muted" style="font-size:13px">Track leave balances, review requests, and view team availability.</p>
+        <p class="muted" style="font-size:13px">Track leave balances, review requests, and view team availability.</p>
+        <div class="row">
+          ${!state.employees.length ? `<button class="btn btn-secondary btn-sm" data-action="open-add-employee">${icons.userPlus} Add Employee</button>` : ''}
+          <button class="btn btn-primary btn-sm" data-action="open-request-leave">${icons.plus} Request Leave</button>
         </div>
-        <button class="btn btn-primary btn-sm" data-action="open-request-leave">${icons.plus} Request Leave</button>
       </div>
 
       <section class="grid-3">
         ${[
-          { label: 'Annual Leave', rem: bal.annual, max: pol.annual },
-          { label: 'Sick Leave', rem: bal.sick, max: pol.sick },
-          { label: 'Casual Leave', rem: bal.casual, max: pol.casual },
+          { label: 'Annual Leave Policy', rem: bal.annual, max: pol.annual },
+          { label: 'Sick Leave Policy', rem: bal.sick, max: pol.sick },
+          { label: 'Casual Leave Policy', rem: bal.casual, max: pol.casual },
         ].map((b) => `
           <div class="kpi-card">
             <div class="kpi-top"><span>${b.label}</span><span class="mono muted">${b.rem} / ${b.max}d</span></div>
-            <div class="kpi-value">${b.rem} <span style="font-size:14px;color:var(--ink-muted);font-weight:500">days left</span></div>
+            <div class="kpi-value">${b.rem} <span style="font-size:14px;color:var(--ink-muted);font-weight:500">days</span></div>
             <div class="progress"><div class="progress-fill" style="width:${Math.min(100, Math.round((b.rem / Math.max(1, b.max)) * 100))}%"></div></div>
           </div>
         `).join('')}
@@ -543,41 +595,43 @@ export function renderLeave(state, ui) {
             }).join('')}
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr><th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th style="text-align:right">Actions</th></tr>
-            </thead>
-            <tbody>
-              ${filtered.length ? filtered.map((l) => {
-                const emp = getEmp(state, l.employeeId);
-                return `
-                  <tr>
-                    <td><div class="person-cell">${avatar(emp?.name || 'Emp', l.employeeId, 'avatar-sm')}<div><div class="person-name">${esc(emp?.name || 'Unknown')}</div><div class="person-sub">${esc(emp?.department || '')}</div></div></div></td>
-                    <td><span class="pill">${esc(l.type)}</span></td>
-                    <td class="mono muted" style="white-space:nowrap">${formatShortDate(l.startDate)}${l.endDate !== l.startDate ? ` – ${formatShortDate(l.endDate)}` : ''}</td>
-                    <td class="mono">${l.days}d</td>
-                    <td class="muted" style="max-width:240px">${esc(l.reason)}</td>
-                    <td>${pill(l.status)}</td>
-                    <td style="text-align:right;white-space:nowrap">
-                      ${l.status === 'Pending' ? `
-                        <button class="btn btn-ok btn-xs" data-action="leave-decision" data-id="${esc(l.id)}" data-decision="Approved">${icons.check} Approve</button>
-                        <button class="btn btn-bad btn-xs" data-action="leave-decision" data-id="${esc(l.id)}" data-decision="Rejected">Decline</button>
-                      ` : `<span class="faint" style="font-size:12px">Reviewed</span>`}
-                    </td>
-                  </tr>
-                `;
-              }).join('') : `<tr><td colspan="7"><div class="empty-state"><strong>No ${esc(tab.toLowerCase())} requests</strong>Leave requests in this state will appear here.</div></td></tr>`}
-            </tbody>
-          </table>
-        </div>
+        ${filtered.length ? `
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th><th style="text-align:right">Actions</th></tr>
+              </thead>
+              <tbody>
+                ${filtered.map((l) => {
+                  const emp = getEmp(state, l.employeeId);
+                  return `
+                    <tr>
+                      <td><div class="person-cell">${avatar(emp?.name || 'Emp', l.employeeId, 'avatar-sm')}<div><div class="person-name">${esc(emp?.name || 'Unknown')}</div><div class="person-sub">${esc(emp?.department || '')}</div></div></div></td>
+                      <td><span class="pill">${esc(l.type)}</span></td>
+                      <td class="mono muted" style="white-space:nowrap">${formatShortDate(l.startDate)}${l.endDate !== l.startDate ? ` – ${formatShortDate(l.endDate)}` : ''}</td>
+                      <td class="mono">${l.days}d</td>
+                      <td class="muted" style="max-width:240px">${esc(l.reason)}</td>
+                      <td>${pill(l.status)}</td>
+                      <td style="text-align:right;white-space:nowrap">
+                        ${l.status === 'Pending' ? `
+                          <button class="btn btn-ok btn-xs" data-action="leave-decision" data-id="${esc(l.id)}" data-decision="Approved">${icons.check} Approve</button>
+                          <button class="btn btn-bad btn-xs" data-action="leave-decision" data-id="${esc(l.id)}" data-decision="Rejected">Decline</button>
+                        ` : `<span class="faint" style="font-size:12px">Reviewed</span>`}
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="empty-state"><strong>No ${esc(tab.toLowerCase())} leave requests</strong>${state.employees.length ? 'Submit a request to get started.' : 'Add employees first to submit and approve leave requests.'}<div><button class="btn btn-secondary btn-xs" style="margin-top:12px" data-action="open-request-leave">${icons.plus} Request Leave</button></div></div>`}
       </div>
 
       <div class="card">
         <div class="card-header">
           <div>
             <h3 class="card-title">Team Leave Calendar</h3>
-            <p class="card-desc">Approved and pending time off across Nefron Infotech</p>
+            <p class="card-desc">Approved and pending time off across ${esc(state.company.name)}</p>
           </div>
           <div class="row" style="gap:6px">
             <button class="icon-btn" data-action="cal-prev" title="Previous month">${icons.chevronLeft}</button>
@@ -608,17 +662,32 @@ export function renderRecruitment(state, ui) {
         <div class="row-wrap">
           <span class="pill pill-accent">${state.jobs.length} Open Roles</span>
           <span class="pill">${openCount} Positions</span>
-          <span class="pill pill-ok">${state.candidates.length} Active Candidates</span>
-          <select class="select select-inline" style="height:32px;font-size:12.5px" data-change="jobFilter">
-            <option value="All">All open roles</option>
-            ${state.jobs.map((j) => `<option value="${esc(j.title)}" ${roleFilter === j.title ? 'selected' : ''}>${esc(j.title)}</option>`).join('')}
-          </select>
+          <span class="pill pill-ok">${state.candidates.length} Candidates</span>
+          ${state.jobs.length ? `
+            <select class="select select-inline" style="height:32px;font-size:12.5px" data-change="jobFilter">
+              <option value="All">All open roles</option>
+              ${state.jobs.map((j) => `<option value="${esc(j.title)}" ${roleFilter === j.title ? 'selected' : ''}>${esc(j.title)}</option>`).join('')}
+            </select>
+          ` : ''}
         </div>
         <div class="row">
           <button class="btn btn-secondary btn-sm" data-action="open-add-job">${icons.plus} New Role</button>
           <button class="btn btn-primary btn-sm" data-action="open-add-candidate">${icons.userPlus} Add Candidate</button>
         </div>
       </div>
+
+      ${!state.jobs.length && !state.candidates.length ? `
+        <div class="card card-padded row-between" style="background:var(--accent-soft);border-color:var(--accent-soft-strong)">
+          <div>
+            <strong class="ink" style="font-size:13.5px">Start your hiring pipeline</strong>
+            <p class="muted" style="font-size:12.5px">Publish your first open role or add candidates directly to any stage below.</p>
+          </div>
+          <div class="row">
+            <button class="btn btn-secondary btn-xs" data-action="open-add-job">${icons.plus} Create Role</button>
+            <button class="btn btn-primary btn-xs" data-action="open-add-candidate">${icons.userPlus} Add Candidate</button>
+          </div>
+        </div>
+      ` : ''}
 
       <div class="kanban-board">
         ${PIPELINE_STAGES.map((stage, sIdx) => {
@@ -627,7 +696,10 @@ export function renderRecruitment(state, ui) {
             <div class="kanban-col" data-stage="${esc(stage)}">
               <div class="kanban-col-head">
                 <span class="kanban-col-title">${esc(stage)}</span>
-                <span class="kanban-count">${items.length}</span>
+                <div class="row" style="gap:4px">
+                  <span class="kanban-count">${items.length}</span>
+                  ${sIdx === 0 ? `<button class="icon-btn" style="width:22px;height:22px" data-action="open-add-candidate" title="Add candidate">${icons.plus}</button>` : ''}
+                </div>
               </div>
               ${items.map((c) => `
                 <div class="cand-card" draggable="true" data-cand-id="${esc(c.id)}" data-action="open-candidate" data-id="${esc(c.id)}">
@@ -690,10 +762,12 @@ export function renderPayroll(state) {
           </div>
         </div>
         <div class="row-wrap">
-          <button class="btn btn-secondary btn-sm" data-action="export-payroll">${icons.download} Export CSV</button>
-          ${nextAction
-            ? `<button class="btn btn-primary btn-sm" data-action="advance-payroll" data-next="${nextAction.next}">${nextAction.label} ${icons.arrowRight}</button>`
-            : `<button class="btn btn-secondary btn-sm" data-action="advance-payroll" data-next="Draft">${icons.rotate} Reset Cycle</button>`}
+          ${rows.length ? `<button class="btn btn-secondary btn-sm" data-action="export-payroll">${icons.download} Export CSV</button>` : ''}
+          ${rows.length
+            ? (nextAction
+                ? `<button class="btn btn-primary btn-sm" data-action="advance-payroll" data-next="${nextAction.next}">${nextAction.label} ${icons.arrowRight}</button>`
+                : `<button class="btn btn-secondary btn-sm" data-action="advance-payroll" data-next="Draft">${icons.rotate} Reset Cycle</button>`)
+            : `<button class="btn btn-primary btn-sm" data-action="open-add-employee">${icons.userPlus} Add Employee</button>`}
         </div>
       </div>
 
@@ -701,7 +775,7 @@ export function renderPayroll(state) {
         <div class="kpi-card"><div class="kpi-top"><span>Gross Payroll</span></div><div class="kpi-value" style="font-size:23px">${formatMoney(totals.gross, cur)}</div><div class="kpi-foot">Incl. <span class="mono">${formatMoney(totals.bonus, cur)}</span> bonus</div></div>
         <div class="kpi-card"><div class="kpi-top"><span>Tax &amp; Deductions</span></div><div class="kpi-value" style="font-size:23px">${formatMoney(totals.tax, cur)}</div><div class="kpi-foot">Flat ${state.company.taxRate}% TDS rate</div></div>
         <div class="kpi-card"><div class="kpi-top"><span>Net Disbursement</span></div><div class="kpi-value" style="font-size:23px;color:var(--accent)">${formatMoney(totals.net, cur)}</div><div class="kpi-foot">Pay date ${formatShortDate(state.payroll.payDate)}</div></div>
-        <div class="kpi-card"><div class="kpi-top"><span>Employees Included</span></div><div class="kpi-value">${rows.length}</div><div class="kpi-foot">100% bank details verified</div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>Employees Included</span></div><div class="kpi-value">${rows.length}</div><div class="kpi-foot">${rows.length ? 'Included in active cycle' : 'Add staff to run payroll'}</div></div>
       </section>
 
       <div class="card">
@@ -712,41 +786,43 @@ export function renderPayroll(state) {
           </div>
           <span class="mono muted" style="font-size:12px">Currency: ${esc(cur)}</span>
         </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th style="text-align:right">Base Salary</th>
-                <th style="text-align:right">Bonus / Adj.</th>
-                <th style="text-align:right">Tax (${state.company.taxRate}%)</th>
-                <th style="text-align:right">Net Pay</th>
-                <th style="text-align:right">Payslip</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.map(({ emp, base, bonus, tax, net }) => `
+        ${rows.length ? `
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
                 <tr>
-                  <td>
-                    <div class="person-cell">
-                      ${avatar(emp.name, emp.id, 'avatar-sm')}
-                      <div><div class="person-name">${esc(emp.name)}</div><div class="person-sub">${esc(emp.role)}</div></div>
-                    </div>
-                  </td>
-                  <td class="mono" style="text-align:right">${formatMoney(base, cur)}</td>
-                  <td style="text-align:right">
-                    <input class="inline-num-input" type="number" step="500" min="0" value="${bonus}" data-action="payroll-bonus" data-id="${esc(emp.id)}" aria-label="Bonus for ${esc(emp.name)}" />
-                  </td>
-                  <td class="mono muted" style="text-align:right">${formatMoney(tax, cur)}</td>
-                  <td class="mono ink" style="text-align:right;font-weight:600">${formatMoney(net, cur)}</td>
-                  <td style="text-align:right">
-                    <button class="btn btn-secondary btn-xs" data-action="open-payslip" data-id="${esc(emp.id)}">${icons.printer} Slip</button>
-                  </td>
+                  <th>Employee</th>
+                  <th style="text-align:right">Base Salary</th>
+                  <th style="text-align:right">Bonus / Adj.</th>
+                  <th style="text-align:right">Tax (${state.company.taxRate}%)</th>
+                  <th style="text-align:right">Net Pay</th>
+                  <th style="text-align:right">Payslip</th>
                 </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                ${rows.map(({ emp, base, bonus, tax, net }) => `
+                  <tr>
+                    <td>
+                      <div class="person-cell">
+                        ${avatar(emp.name, emp.id, 'avatar-sm')}
+                        <div><div class="person-name">${esc(emp.name)}</div><div class="person-sub">${esc(emp.role)}</div></div>
+                      </div>
+                    </td>
+                    <td class="mono" style="text-align:right">${formatMoney(base, cur)}</td>
+                    <td style="text-align:right">
+                      <input class="inline-num-input" type="number" step="500" min="0" value="${bonus}" data-action="payroll-bonus" data-id="${esc(emp.id)}" aria-label="Bonus for ${esc(emp.name)}" />
+                    </td>
+                    <td class="mono muted" style="text-align:right">${formatMoney(tax, cur)}</td>
+                    <td class="mono ink" style="text-align:right;font-weight:600">${formatMoney(net, cur)}</td>
+                    <td style="text-align:right">
+                      <button class="btn btn-secondary btn-xs" data-action="open-payslip" data-id="${esc(emp.id)}">${icons.printer} Slip</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="empty-state" style="padding:44px 20px"><strong>No employees in this pay run</strong>Add employees with their monthly salary to calculate taxes, bonuses, and payslips automatically.<div><button class="btn btn-primary btn-sm" style="margin-top:14px" data-action="open-add-employee">${icons.userPlus} Add First Employee</button></div></div>`}
       </div>
     </div>
   `;
@@ -756,15 +832,17 @@ export function renderPayroll(state) {
 // 7. PERFORMANCE & GOALS
 // ============================================================================
 export function renderPerformance(state) {
-  const avgProg = Math.round(state.goals.reduce((acc, g) => acc + g.progress, 0) / Math.max(1, state.goals.length));
+  const avgProg = state.goals.length
+    ? Math.round(state.goals.reduce((acc, g) => acc + g.progress, 0) / state.goals.length)
+    : 0;
   const completedReviews = state.reviews.filter((r) => r.status === 'Completed').length;
 
   return `
     <div class="stack-lg view-animate">
       <section class="grid-3">
-        <div class="kpi-card"><div class="kpi-top"><span>Q4 OKR Attainment</span></div><div class="kpi-value">${avgProg}%</div><div class="progress"><div class="progress-fill" style="width:${avgProg}%"></div></div></div>
-        <div class="kpi-card"><div class="kpi-top"><span>Active Goals</span></div><div class="kpi-value">${state.goals.length}</div><div class="kpi-foot">${state.goals.filter((g) => g.progress >= 75).length} on track · ${state.goals.filter((g) => g.status === 'At Risk').length} at risk</div></div>
-        <div class="kpi-card"><div class="kpi-top"><span>Reviews Completed</span></div><div class="kpi-value">${completedReviews} / ${state.reviews.length}</div><div class="kpi-foot">Cycle closes Jan 15, 2027</div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>OKR Attainment</span></div><div class="kpi-value">${avgProg}%</div><div class="progress"><div class="progress-fill" style="width:${avgProg}%"></div></div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>Active Goals</span></div><div class="kpi-value">${state.goals.length}</div><div class="kpi-foot">${state.goals.length ? `${state.goals.filter((g) => g.progress >= 75).length} on track · ${state.goals.filter((g) => g.status === 'At Risk').length} at risk` : 'Create your first objective'}</div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>Reviews Completed</span></div><div class="kpi-value">${completedReviews} / ${state.reviews.length}</div><div class="kpi-foot">${state.reviews.length ? 'Cycle in progress' : 'No reviews scheduled'}</div></div>
       </section>
 
       <div class="card">
@@ -772,55 +850,62 @@ export function renderPerformance(state) {
           <div><h3 class="card-title">Company &amp; Team Objectives</h3><p class="card-desc">Drag sliders to update real-time progress</p></div>
           <button class="btn btn-primary btn-sm" data-action="open-add-goal">${icons.plus} Add Goal</button>
         </div>
-        <div>
-          ${state.goals.map((g) => {
-            const owner = getEmp(state, g.ownerId);
-            return `
-              <div class="list-item" style="flex-wrap:wrap">
-                <div class="list-item-main" style="min-width:240px">
-                  ${avatar(owner?.name || 'Team', g.ownerId, 'avatar-sm')}
-                  <div>
-                    <div class="list-item-title">${esc(g.title)}</div>
-                    <div class="list-item-sub">${esc(owner?.name || 'Unassigned')} · ${esc(g.department)} · Due ${formatShortDate(g.dueDate)}</div>
+        ${state.goals.length ? `
+          <div>
+            ${state.goals.map((g) => {
+              const owner = getEmp(state, g.ownerId);
+              return `
+                <div class="list-item" style="flex-wrap:wrap">
+                  <div class="list-item-main" style="min-width:240px">
+                    ${avatar(owner?.name || 'Team', g.ownerId || g.id, 'avatar-sm')}
+                    <div>
+                      <div class="list-item-title">${esc(g.title)}</div>
+                      <div class="list-item-sub">${esc(owner?.name || 'Unassigned')} · ${esc(g.department)} · Due ${formatShortDate(g.dueDate)}</div>
+                    </div>
+                  </div>
+                  <div class="row" style="gap:10px;min-width:260px">
+                    <input type="range" min="0" max="100" value="${g.progress}" class="slider" style="width:120px" data-action="goal-progress" data-id="${esc(g.id)}" />
+                    <span class="mono ink" style="width:38px;text-align:right;font-weight:600">${g.progress}%</span>
+                    ${pill(g.status)}
+                    <button class="icon-btn" style="width:28px;height:28px" data-action="delete-goal" data-id="${esc(g.id)}" title="Delete goal" aria-label="Delete goal">${icons.trash}</button>
                   </div>
                 </div>
-                <div class="row" style="gap:12px;min-width:260px">
-                  <input type="range" min="0" max="100" value="${g.progress}" class="slider" style="width:130px" data-action="goal-progress" data-id="${esc(g.id)}" />
-                  <span class="mono ink" style="width:38px;text-align:right;font-weight:600">${g.progress}%</span>
-                  ${pill(g.status)}
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div class="empty-state"><strong>No goals added yet</strong>Set quarterly objectives and track team progress in real time.<div><button class="btn btn-primary btn-xs" style="margin-top:12px" data-action="open-add-goal">${icons.plus} Add First Goal</button></div></div>`}
       </div>
 
       <div class="card">
         <div class="card-header">
-          <div><h3 class="card-title">Q4 2026 Performance Reviews</h3><p class="card-desc">Manager &amp; peer evaluation queue</p></div>
+          <div><h3 class="card-title">Performance Reviews</h3><p class="card-desc">Manager &amp; peer evaluation queue</p></div>
+          <button class="btn btn-primary btn-sm" data-action="open-add-review">${icons.plus} Add Review</button>
         </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Employee</th><th>Reviewer</th><th>Rating</th><th>Summary</th><th>Status</th><th style="text-align:right">Action</th></tr></thead>
-            <tbody>
-              ${state.reviews.map((r) => {
-                const emp = getEmp(state, r.employeeId);
-                return `
-                  <tr>
-                    <td><div class="person-cell">${avatar(emp?.name || 'Emp', r.employeeId, 'avatar-sm')}<div><div class="person-name">${esc(emp?.name || 'Unknown')}</div><div class="person-sub">${esc(emp?.role || '')}</div></div></div></td>
-                    <td class="muted">${esc(r.reviewer)}</td>
-                    <td class="mono ink" style="font-weight:600">${r.rating ? `${r.rating.toFixed(1)} / 5.0` : '—'}</td>
-                    <td class="muted" style="max-width:260px">${esc(r.note || 'Awaiting evaluation')}</td>
-                    <td>${pill(r.status)}</td>
-                    <td style="text-align:right">
-                      <button class="btn ${r.status === 'Pending' ? 'btn-primary' : 'btn-secondary'} btn-xs" data-action="open-review" data-id="${esc(r.id)}">${r.status === 'Pending' ? 'Submit Review' : 'Edit'}</button>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
+        ${state.reviews.length ? `
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>Employee</th><th>Reviewer</th><th>Rating</th><th>Summary</th><th>Status</th><th style="text-align:right">Action</th></tr></thead>
+              <tbody>
+                ${state.reviews.map((r) => {
+                  const emp = getEmp(state, r.employeeId);
+                  return `
+                    <tr>
+                      <td><div class="person-cell">${avatar(emp?.name || 'Emp', r.employeeId, 'avatar-sm')}<div><div class="person-name">${esc(emp?.name || 'Unknown')}</div><div class="person-sub">${esc(emp?.role || '')}</div></div></div></td>
+                      <td class="muted">${esc(r.reviewer || '—')}</td>
+                      <td class="mono ink" style="font-weight:600">${r.rating ? `${r.rating.toFixed(1)} / 5.0` : '—'}</td>
+                      <td class="muted" style="max-width:260px">${esc(r.note || 'Awaiting evaluation')}</td>
+                      <td>${pill(r.status)}</td>
+                      <td style="text-align:right;white-space:nowrap">
+                        <button class="btn ${r.status === 'Pending' ? 'btn-primary' : 'btn-secondary'} btn-xs" data-action="open-review" data-id="${esc(r.id)}">${r.status === 'Pending' ? 'Submit Review' : 'Edit'}</button>
+                        <button class="icon-btn" style="width:26px;height:26px;vertical-align:middle" data-action="delete-review" data-id="${esc(r.id)}" title="Delete review" aria-label="Delete review">${icons.trash}</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div class="empty-state"><strong>No performance reviews yet</strong>Schedule manager evaluations once you add team members.<div><button class="btn btn-secondary btn-xs" style="margin-top:12px" data-action="open-add-review">${icons.plus} Add Review</button></div></div>`}
       </div>
     </div>
   `;
@@ -837,42 +922,54 @@ export function renderOnboarding(state) {
         <button class="btn btn-primary btn-sm" data-action="open-add-onboarding">${icons.plus} Launch Checklist</button>
       </div>
 
-      <div class="grid-2">
-        ${state.onboarding.map((ob) => {
-          const done = ob.tasks.filter((t) => t.done).length;
-          const total = Math.max(1, ob.tasks.length);
-          const pct = Math.round((done / total) * 100);
-          return `
-            <div class="card">
-              <div class="card-header">
-                <div class="row" style="min-width:0">
-                  ${avatar(ob.employeeName, ob.id)}
-                  <div style="min-width:0">
-                    <div class="card-title truncate">${esc(ob.employeeName)}</div>
-                    <div class="card-desc truncate">${esc(ob.role)} · Start ${formatShortDate(ob.startDate)}</div>
+      ${state.onboarding.length ? `
+        <div class="grid-2">
+          ${state.onboarding.map((ob) => {
+            const done = ob.tasks.filter((t) => t.done).length;
+            const total = Math.max(1, ob.tasks.length);
+            const pct = Math.round((done / total) * 100);
+            return `
+              <div class="card">
+                <div class="card-header">
+                  <div class="row" style="min-width:0">
+                    ${avatar(ob.employeeName, ob.id)}
+                    <div style="min-width:0">
+                      <div class="card-title truncate">${esc(ob.employeeName)}</div>
+                      <div class="card-desc truncate">${esc(ob.role)} · Start ${formatShortDate(ob.startDate)}</div>
+                    </div>
+                  </div>
+                  <div class="row" style="gap:6px">
+                    ${pill(pct === 100 ? 'Completed' : ob.type)}
+                    <button class="icon-btn" style="width:28px;height:28px" data-action="delete-onboarding" data-id="${esc(ob.id)}" title="Delete checklist" aria-label="Delete checklist">${icons.trash}</button>
                   </div>
                 </div>
-                ${pill(pct === 100 ? 'Completed' : ob.type)}
-              </div>
-              <div class="card-padded stack-sm">
-                <div class="row-between" style="font-size:12px">
-                  <span class="muted">Checklist progress</span>
-                  <span class="mono ink" style="font-weight:600">${done} / ${ob.tasks.length} (${pct}%)</span>
+                <div class="card-padded stack-sm">
+                  <div class="row-between" style="font-size:12px">
+                    <span class="muted">Checklist progress</span>
+                    <span class="mono ink" style="font-weight:600">${done} / ${ob.tasks.length} (${pct}%)</span>
+                  </div>
+                  <div class="progress"><div class="progress-fill ${pct === 100 ? 'ok' : ''}" style="width:${pct}%"></div></div>
+                  <div style="margin-top:8px">
+                    ${ob.tasks.map((t) => `
+                      <div class="check-item ${t.done ? 'checked' : ''}" role="checkbox" aria-checked="${t.done}" tabindex="0" data-action="toggle-ob-task" data-ob="${esc(ob.id)}" data-task="${esc(t.id)}">
+                        <span class="check-box">${t.done ? icons.check : ''}</span>
+                        <span class="check-label" style="font-size:13px">${esc(t.label)}</span>
+                      </div>
+                    `).join('')}
+                  </div>
                 </div>
-                <div class="progress"><div class="progress-fill ${pct === 100 ? 'ok' : ''}" style="width:${pct}%"></div></div>
-                <div style="margin-top:8px">
-                  ${ob.tasks.map((t) => `
-                    <div class="check-item ${t.done ? 'checked' : ''}" role="checkbox" aria-checked="${t.done}" tabindex="0" data-action="toggle-ob-task" data-ob="${esc(ob.id)}" data-task="${esc(t.id)}">
-                      <span class="check-box">${t.done ? icons.check : ''}</span>
-                      <span class="check-label" style="font-size:13px">${esc(t.label)}</span>
-                    </div>
-                  `).join('')}
-                </div>
               </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="card empty-state" style="padding:52px 24px">
+          <div class="kpi-icon" style="margin:0 auto 14px;width:44px;height:44px">${icons.onboarding}</div>
+          <strong style="font-size:16px">No active checklists</strong>
+          <p style="max-width:380px;margin:4px auto 18px">Launch an onboarding or pre-boarding checklist for a new hire to track laptops, accounts, and orientation.</p>
+          <button class="btn btn-primary btn-sm" data-action="open-add-onboarding">${icons.plus} Launch First Checklist</button>
+        </div>
+      `}
     </div>
   `;
 }
@@ -930,7 +1027,7 @@ export function renderSettings(state, theme) {
           </div>
           <div class="field">
             <label for="st-hq">Headquarters</label>
-            <input class="input" id="st-hq" name="hq" value="${esc(c.hq)}" />
+            <input class="input" id="st-hq" name="hq" value="${esc(c.hq)}" placeholder="e.g. Kochi, Kerala, India" />
           </div>
           <div class="field">
             <label for="st-currency">Payroll Currency</label>
@@ -965,11 +1062,11 @@ export function renderSettings(state, theme) {
       <div class="card card-padded row-between">
         <div>
           <h3 class="card-title">Workspace Data</h3>
-          <p class="card-desc">All data is stored locally in your browser. Export a backup or restore demo defaults.</p>
+          <p class="card-desc">All data is stored locally in your browser. Export a JSON backup or clear all records.</p>
         </div>
         <div class="row">
           <button class="btn btn-secondary btn-sm" data-action="export-json">${icons.download} Backup JSON</button>
-          <button class="btn btn-bad btn-sm" data-action="reset-data">${icons.rotate} Reset Data</button>
+          <button class="btn btn-bad btn-sm" data-action="reset-data">${icons.trash} Clear All Data</button>
         </div>
       </div>
     </div>
